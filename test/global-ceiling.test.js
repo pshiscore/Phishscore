@@ -46,8 +46,18 @@ function stubPaid(t) {
 
 test('limits: every route has a per-minute, per-IP daily and global daily limit, global > per-IP', () => {
   for (const [name, l] of Object.entries(LIMITS)) {
+    if (name === 'lowTrust') continue;
     for (const k of ['perMinute', 'perIpDay', 'globalDay']) assert.ok(Number.isInteger(l[k]) && l[k] > 0, `${name}.${k}`);
     assert.ok(l.globalDay > l.perIpDay && l.perIpDay > l.perMinute, name);
+  }
+});
+
+test('limits: the low-trust lane is small and well under each main ceiling', () => {
+  const main = { analyze: LIMITS.analyze, quickScan: LIMITS.quickScan, extractEmail: LIMITS.extractEmail };
+  for (const [name, l] of Object.entries(LIMITS.lowTrust)) {
+    assert.ok(Number.isInteger(l.perIpDay) && l.perIpDay > 0 && l.perIpDay <= 10, `${name}.perIpDay`);
+    assert.ok(Number.isInteger(l.globalDay) && l.globalDay > l.perIpDay && l.globalDay <= 100, `${name}.globalDay`);
+    if (main[name]) assert.ok(l.globalDay * 5 <= main[name].globalDay && l.perIpDay < main[name].perIpDay, name);
   }
 });
 

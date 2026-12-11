@@ -24,6 +24,18 @@ module.exports = {
     perIpDay: 100,
     globalDay: 300,   // Haiku parse + 1 IPQS lookup per call
   },
+  // Low-trust lane: requests whose reCAPTCHA token is valid (right action, right
+  // hostname) but scores under 0.5. Real people land here too: Safari with
+  // iCloud Private Relay, VPNs, privacy extensions, and anyone visiting a
+  // low-traffic site. They are let through on a small allowance kept apart
+  // from the main ceilings, so a bot farm with low scores can use up only
+  // this lane, never the budget verified visitors rely on.
+  lowTrust: {
+    analyze:      { perIpDay: 3,  globalDay: 50 },  // ≤ ~$0.50/day
+    quickScan:    { perIpDay: 5,  globalDay: 50 },
+    extractEmail: { perIpDay: 5,  globalDay: 50 },
+    feedback:     { perIpDay: 10, globalDay: 100 }, // DB writes only
+  },
   investigatorChat: { // parked; numbers apply if it is switched back on
     perMinute: 5,
     perIpDay: 40,

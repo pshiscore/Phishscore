@@ -1,7 +1,8 @@
 const rateLimit = require('./_utils/rateLimit');
 const { dbError, safeError } = require('./_utils/safeLog');
 const LIMITS = require('./_utils/limits').analyze;
-// Called as recaptcha.verifyRecaptcha so unit tests can mock the verifier.
+const LOW_TRUST = require('./_utils/limits').lowTrust;
+// requireHuman calls recaptcha.verifyRecaptcha, so unit tests can mock the verifier.
 const recaptcha = require('./_utils/recaptcha');
 const { logUsage } = require('./_utils/logUsage');
 const { buildSubmissionRow } = require('../src/submissionRow');
@@ -263,22 +264,16 @@ module.exports = async function handler(req, res) {
   if (!validation.ok) return res.status(400).json({ error: 'invalid_request', message: validation.error });
   const input = validation.value;
 
-  // reCAPTCHA v3 — fails closed. 503 when our side cannot verify, 403 otherwise.
-  const human = await recaptcha.verifyRecaptcha(input.recaptchaToken, {
-    action: 'submit', minScore: 0.5, remoteIp: rateLimit.clientIp(req),
-  });
-  if (!human.ok) {
-    if (recaptcha.isServerSideFailure(human.reason)) {
-      return res.status(503).json({
-        error: 'service_unavailable',
-        message: 'The AI analysis service is temporarily unavailable. Please try again in a few minutes.',
-      });
-    }
-    return res.status(403).json({
-      error: 'verification_failed',
-      message: "We couldn't verify this submission came from a person. Please refresh the page and try again.",
-    });
-  }
+  // reCAPTCHA v3 — fails closed. 503 when our side cannot verify, 403 otherwise;
+  // a valid token with a low score gets the small low-trust allowance.
+  if (await recaptcha.requireHuman(req, res, input.recaptchaToken, 'submit', {
+    remoteIp: rateLimit.clientIp(req),
+    lowTrust: { route: 'analyze', ...LOW_TRUST.analyze },
+    messages: {
+      unavailable: 'The AI analysis service is temporarily unavailable. Please try again in a few minutes.',
+      failed: "We couldn't verify this submission came from a person. Please refresh the page and try again.",
+    },
+  })) return;
 
   // Global daily ceiling across all callers — counted only for verified requests.
   if (await rateLimit.enforceRateLimit(req, res, {

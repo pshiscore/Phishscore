@@ -4,6 +4,7 @@ const { CATEGORY_GUIDE, coerceCategoryId, isValidCategoryId } = require('../lib/
 const { logUsage } = require('./_utils/logUsage');
 const rateLimit = require('./_utils/rateLimit');
 const LIMITS = require('./_utils/limits').quickScan;
+const LOW_TRUST = require('./_utils/limits').lowTrust;
 const recaptcha = require('./_utils/recaptcha');
 const { dbError } = require('./_utils/safeLog');
 // Shared with the Quick Scan UI (src/components/ActionRow.jsx) so the model's
@@ -240,7 +241,7 @@ module.exports = async function handler(req, res) {
     return res.status(400).json({ error: `input is longer than ${MAX_INPUT_CHARS} characters` });
   }
 
-  if (await recaptcha.requireHuman(req, res, recaptchaToken, 'quick_scan', { remoteIp: rateLimit.clientIp(req) })) return;
+  if (await recaptcha.requireHuman(req, res, recaptchaToken, 'quick_scan', { remoteIp: rateLimit.clientIp(req), lowTrust: { route: 'quick-scan', ...LOW_TRUST.quickScan } })) return;
 
   // Global daily ceiling across all callers — counted only for verified requests.
   if (await rateLimit.enforceRateLimit(req, res, { route: 'quick-scan:global-day', max: LIMITS.globalDay, windowSeconds: 86400, scope: 'global', message: "PhishScore has reached today's limit for this feature. Please try again tomorrow." })) return;

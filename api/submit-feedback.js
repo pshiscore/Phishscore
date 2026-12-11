@@ -11,6 +11,7 @@ const { dbError } = require('./_utils/safeLog');
 
 const rateLimit = require('./_utils/rateLimit');
 const recaptcha = require('./_utils/recaptcha');
+const LOW_TRUST = require('./_utils/limits').lowTrust;
 
 const SUPABASE_URL = process.env.REACT_APP_SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY;
@@ -57,7 +58,7 @@ async function handler(req, res) {
   if (error) return res.status(400).json({ error });
 
   const ip = rateLimit.clientIp(req);
-  if (await recaptcha.requireHuman(req, res, value.recaptchaToken, 'feedback', { remoteIp: ip })) return;
+  if (await recaptcha.requireHuman(req, res, value.recaptchaToken, 'feedback', { remoteIp: ip, lowTrust: { route: 'submit-feedback', ...LOW_TRUST.feedback } })) return;
 
   if (!SUPABASE_URL || !SUPABASE_KEY) return res.status(503).json({ error: 'service_unavailable' });
 

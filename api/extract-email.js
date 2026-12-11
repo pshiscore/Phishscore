@@ -6,6 +6,7 @@
 const { analyzeContactData } = require('../lib/ipqs');
 const rateLimit = require('./_utils/rateLimit');
 const LIMITS = require('./_utils/limits').extractEmail;
+const LOW_TRUST = require('./_utils/limits').lowTrust;
 const recaptcha = require('./_utils/recaptcha');
 const { safeError } = require('./_utils/safeLog');
 
@@ -75,7 +76,7 @@ module.exports = async function handler(req, res) {
     return res.status(400).json({ error: `rawText is longer than ${MAX_RAW_TEXT_CHARS} characters` });
   }
 
-  if (await recaptcha.requireHuman(req, res, recaptchaToken, 'extract_email', { remoteIp: rateLimit.clientIp(req) })) return;
+  if (await recaptcha.requireHuman(req, res, recaptchaToken, 'extract_email', { remoteIp: rateLimit.clientIp(req), lowTrust: { route: 'extract-email', ...LOW_TRUST.extractEmail } })) return;
 
   // Global daily ceiling across all callers — counted only for verified requests.
   if (await rateLimit.enforceRateLimit(req, res, { route: 'extract-email:global-day', max: LIMITS.globalDay, windowSeconds: 86400, scope: 'global', message: "PhishScore has reached today's limit for this feature. Please try again tomorrow." })) return;

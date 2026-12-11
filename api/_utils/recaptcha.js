@@ -66,18 +66,66 @@ async function verifyRecaptcha(token, { action, minScore = DEFAULT_MIN_SCORE, re
 
 function isServerSideFailure(reason) { return SERVER_SIDE_REASONS.has(reason); }
 
+// Low-trust lane.
+//
+// reCAPTCHA v3 scores real people low too: Safari with iCloud Private Relay,
+// VPNs, privacy extensions, and any visitor to a low-traffic site. Refusing
+// every low score blocked the site owner's own scam check on 2026-12-11.
+//
+// So a token that Google accepted for the right action on our hostname, but
+// that scored under the threshold, is let through on a small daily allowance:
+// per IP, and across all callers. The allowance is counted in its own
+// buckets, so low-score traffic can never use up the main ceilings.
+// Everything else still fails closed: a missing, invalid or mismatched token
+// is a 403, and our side being unable to verify is a 503.
+async function admitLowTrust(req, lane) {
+  if (!lane || !lane.route) return { admitted: false };
+  const rateLimit = require('./rateLimit');
+  const ip = await rateLimit.checkRateLimit(rateLimit.clientIp(req), lane.perIpDay, 86400, `${lane.route}:low-trust-day`);
+  if (ip.unavailable) return { admitted: false, unavailable: true };
+  if (!ip.allowed) return { admitted: false };
+  const all = await rateLimit.checkRateLimit('all', lane.globalDay, 86400, `${lane.route}:low-trust-global-day`);
+  if (all.unavailable) return { admitted: false, unavailable: true };
+  return { admitted: all.allowed };
+}
+
+const MESSAGES = {
+  unavailable: 'This service is temporarily unavailable. Please try again in a few minutes.',
+  failed: "We couldn't verify this request came from a person. Please refresh the page and try again.",
+  lowTrustSpent: "We couldn't confirm this request came from a person, and today's allowance for unconfirmed checks is used up. " +
+    'A VPN, iCloud Private Relay or a privacy extension can cause this; turning it off for this site and refreshing usually helps. Otherwise, please try again tomorrow.',
+};
+
 // Route helper: answers 503 (we cannot verify) or 403 (did not verify) and
 // returns true when the handler must stop. Looks the verifier up on
 // module.exports at call time so unit tests can mock it.
-async function requireHuman(req, res, token, action, { minScore = DEFAULT_MIN_SCORE, remoteIp } = {}) {
+//
+// options.lowTrust = { route, perIpDay, globalDay } turns on the low-trust
+// lane for that route; without it, a low score is refused as before.
+// options.messages overrides the default texts per route.
+async function requireHuman(req, res, token, action, { minScore = DEFAULT_MIN_SCORE, remoteIp, lowTrust, messages = {} } = {}) {
+  const text = { ...MESSAGES, ...messages };
   const human = await module.exports.verifyRecaptcha(token, { action, minScore, remoteIp });
   if (human.ok) return false;
   if (isServerSideFailure(human.reason)) {
-    res.status(503).json({ error: 'service_unavailable', message: 'This service is temporarily unavailable. Please try again in a few minutes.' });
-  } else {
-    res.status(403).json({ error: 'verification_failed', message: "We couldn't verify this request came from a person. Please refresh the page and try again." });
+    res.status(503).json({ error: 'service_unavailable', message: text.unavailable });
+    return true;
   }
+  if (human.reason === 'low_score' && lowTrust) {
+    const lane = await admitLowTrust(req, lowTrust);
+    if (lane.admitted) {
+      console.warn(`[recaptcha] low-trust lane admitted ${action} (score ${human.score})`);
+      return false;
+    }
+    if (lane.unavailable) {
+      res.status(503).json({ error: 'service_unavailable', message: text.unavailable });
+      return true;
+    }
+    res.status(403).json({ error: 'verification_failed', reason: 'low_score', message: text.lowTrustSpent });
+    return true;
+  }
+  res.status(403).json({ error: 'verification_failed', reason: human.reason, message: text.failed });
   return true;
 }
 
-module.exports = { verifyRecaptcha, isServerSideFailure, requireHuman, EXPECTED_HOSTNAMES, VERIFY_URL };
+module.exports = { verifyRecaptcha, isServerSideFailure, requireHuman, admitLowTrust, EXPECTED_HOSTNAMES, VERIFY_URL };

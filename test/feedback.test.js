@@ -23,7 +23,7 @@ function world(t, { exists = true, human = true } = {}) {
   rateLimit.setRateLimitStore(rateLimit.createMemoryStore());
   t.mock.method(console, 'error', () => {});
   const calls = [];
-  t.mock.method(recaptcha, 'verifyRecaptcha', async (token, opts) => { calls.push({ recaptcha: opts.action, token }); return human ? { ok: true } : { ok: false, reason: 'low_score' }; });
+  t.mock.method(recaptcha, 'verifyRecaptcha', async (token, opts) => { calls.push({ recaptcha: opts.action, token }); return human ? { ok: true } : { ok: false, reason: 'invalid' }; });
   t.mock.method(globalThis, 'fetch', async (url, opts = {}) => {
     url = String(url); calls.push({ url, method: opts.method || 'GET', body: opts.body });
     if ((opts.method || 'GET') === 'GET') return reply(exists ? [{ id: 'x' }] : []);
