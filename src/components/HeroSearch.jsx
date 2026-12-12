@@ -1,13 +1,31 @@
-import { useState, useRef, useEffect } from 'react';
-import '../styles/action-row.css';
+import { useState, useRef, useEffect, useLayoutEffect } from 'react';
+import '../styles/hero-search.css';
 import { getRecaptchaToken } from "../recaptcha";
 import { getScoreColor, getScoreLabel } from '../score-bands';
 import useAsyncStatus from '../hooks/useAsyncStatus';
+import { classifyForRouting, buildAnalyzePrefill, TYPE_LABELS, QUICK_SCAN_MAX_CHARS } from '../utils/inputClassifier';
+
+// Home-page hero: the Quick Scan box, always visible. When the input looks like
+// a whole message it suggests Analyze Threat and hands the text over on click.
 
 // Bands come from src/score-bands.js so the label the user sees and the scale the
 // model is given can never drift apart again.
 const SCORE_COLOR = getScoreColor;
 const SCORE_LABEL = getScoreLabel;
+
+const DEFAULT_PLACEHOLDER = 'Phone number, email address, or link…';
+const EXAMPLES = [
+  { label: 'URL / Link', placeholder: 'e.g. amaz0n-help.com/verify' },
+  { label: 'Email', placeholder: 'e.g. support@paypa1.com' },
+  { label: 'Phone', placeholder: 'e.g. +1 (479) 555-0123' },
+  { label: 'SMS', placeholder: 'Paste the text message you received' },
+];
+const TYPE_COLORS = { email: '#5b6cf8', phone: '#d97706', url: '#38bdf8', text: '#818cf8' };
+
+// Textarea sizing: must match .hero-search-input in hero-search.css.
+const LINE_HEIGHT = 24;
+const VERTICAL_PADDING = 28;
+const MAX_ROWS = 6;
 
 // ── Tag explanation definitions ───────────────────────────────────────────────
 
@@ -133,51 +151,40 @@ function getOsintExplanationKey(label, value) {
   return null;
 }
 
-export default function ActionRow({ T, onAnalyzeThreat, analyzerOpen }) {
-  // activePanel: null | 'quickscan' | 'analyze'
-  const [activePanel, setActivePanel] = useState(null);
+export default function HeroSearch({ T, onAnalyze, hidden = false }) {
   const [activeExplanation, setActiveExplanation] = useState(null);
-
-  // Sync: when analyzer is closed externally, clear analyze panel
-  useEffect(() => {
-    if (!analyzerOpen && activePanel === 'analyze') setActivePanel(null);
-  }, [analyzerOpen, activePanel]);
   const [input, setInput] = useState('');
   const [focused, setFocused] = useState(false);
+  const [placeholder, setPlaceholder] = useState(DEFAULT_PLACEHOLDER);
   // Quick Scan lifecycle: idle → running → success | error (see src/asyncStatus.js).
   const scan = useAsyncStatus();
   const { data: result, error, isRunning: loading } = scan;
   const inputRef = useRef(null);
-  const omniRef = useRef(null);
 
-  const omniOpen = activePanel === 'quickscan';
+  // Cheap enough to run on every keystroke; see src/utils/inputClassifier.js.
+  const routing = classifyForRouting(input);
+  const { route, type } = routing;
+  const suggestAnalyze = route === 'suggest-analyze' || route === 'analyze-only';
+  const canQuickScan = route === 'quick' || route === 'suggest-analyze';
 
+  // Desktop only: focusing on load would pop the keyboard up on phones.
   useEffect(() => {
-    if (omniOpen) {
-      setTimeout(() => inputRef.current?.focus(), 120);
-      setTimeout(() => omniRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 150);
-    }
-  }, [omniOpen]);
+    if (window.innerWidth >= 768) inputRef.current?.focus({ preventScroll: true });
+  }, []);
 
-  function openQuickScan() {
-    setActivePanel(p => p === 'quickscan' ? null : 'quickscan');
-    scan.reset();
-  }
-
-  function openAnalyzeThreat() {
-    setActivePanel('analyze');
-    onAnalyzeThreat();
-  }
-
-  function closePanel() {
-    setActivePanel(null);
-    scan.reset();
-    setInput('');
-    setActiveExplanation(null);
-  }
+  // Grow from one row to MAX_ROWS, then scroll. Re-measured when the hero is
+  // shown again, because a hidden textarea measures 0.
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el || hidden) return;
+    const max = LINE_HEIGHT * MAX_ROWS + VERTICAL_PADDING;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, max)}px`;
+    el.style.overflowY = el.scrollHeight > max ? 'auto' : 'hidden';
+  }, [input, hidden]);
 
   function runScan() {
-    if (!input.trim() || scan.isRunning) return;
+    if (!canQuickScan || scan.isRunning) return;
     scan.run(async () => {
       const recaptchaToken = await getRecaptchaToken('quick_scan');
       if (!recaptchaToken) throw new Error("We couldn't run the quick human check. If you use an ad or script blocker, allow google.com/recaptcha for this site, then try again.");
@@ -192,8 +199,41 @@ export default function ActionRow({ T, onAnalyzeThreat, analyzerOpen }) {
     });
   }
 
+  // Hands the box over to Analyze Threat. Only ever called from a click or
+  // Cmd/Ctrl+Enter — the hint is a suggestion, never an automatic switch.
+  function openAnalyze(extra = {}) {
+    onAnalyze({ ...buildAnalyzePrefill(input), ...extra });
+  }
+
+  function runPrimary() {
+    if (suggestAnalyze) openAnalyze(); else runScan();
+  }
+
   function onKeyDown(e) {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); runScan(); }
+    if (e.key !== 'Enter') return;
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod) { e.preventDefault(); runPrimary(); return; }
+    // A pasted message is multi-line: Enter adds a line instead of submitting.
+    if (!suggestAnalyze && !e.shiftKey) { e.preventDefault(); runScan(); }
+  }
+
+  // A screenshot pasted into the box goes straight to Analyze Threat, which
+  // compresses it on submit. Only when the clipboard holds no text, so copying
+  // from Word or Excel (which also put an image on the clipboard) still pastes text.
+  function onPaste(e) {
+    const cb = e.clipboardData;
+    if (!cb || cb.getData('text')) return;
+    const file = Array.from(cb.items || []).find(i => i.kind === 'file' && i.type.startsWith('image/'))?.getAsFile();
+    if (!file) return;
+    e.preventDefault();
+    const reader = new FileReader();
+    reader.onload = (ev) => openAnalyze({ image: ev.target.result });
+    reader.readAsDataURL(file);
+  }
+
+  function pickExample(example) {
+    setPlaceholder(example);
+    inputRef.current?.focus();
   }
 
   function reset() {
@@ -204,165 +244,124 @@ export default function ActionRow({ T, onAnalyzeThreat, analyzerOpen }) {
 
   const accentRed = '#f43f5e';
   const accentBlue = '#5b6cf8';
-  const panelOpen = activePanel !== null;
+  const accentIndigo = '#818cf8';
+  const primaryDisabled = loading || route === 'empty';
+  const primaryBackground = primaryDisabled
+    ? T.innerBg
+    : suggestAnalyze ? `linear-gradient(135deg, ${accentBlue}, ${accentIndigo})` : `linear-gradient(135deg, ${accentRed}, #be123c)`;
 
   return (
-    <div style={{ marginBottom: 24 }}>
+    <section className="hero-search" hidden={hidden} aria-labelledby="hero-search-title">
+      <h2 id="hero-search-title" className="hero-search-title" style={{ color: T.text }}>Is this a scam? Check it in seconds.</h2>
+      <p className="hero-search-sub" style={{ color: T.text3 }}>Paste a phone number, email address, or link.</p>
 
-      {/* Action Row — hidden when a panel is open */}
-      {!panelOpen && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }} className="action-row-grid">
-
-          {/* Quick Scan */}
-          <button
-            onClick={openQuickScan}
-            style={{
-              background: T.cardBg,
-              border: `1.5px solid ${T.cardBorder}`,
-              borderRadius: 14,
-              padding: '18px 22px',
-              cursor: 'pointer',
-              textAlign: 'left',
-              color: T.text,
-              transition: 'all 0.2s',
-            }}
-            onMouseEnter={e => { e.currentTarget.style.borderColor = accentRed; }}
-            onMouseLeave={e => { e.currentTarget.style.borderColor = T.cardBorder; }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-              <span style={{ fontSize: 18 }}>⚡</span>
-              <span style={{ fontFamily: 'monospace', fontSize: 12, fontWeight: 700, letterSpacing: 2, color: accentRed }}>
-                QUICK SCAN
-              </span>
-            </div>
-            <div style={{ fontFamily: 'sans-serif', fontSize: 14, fontWeight: 700, color: T.text3, lineHeight: 1.5, paddingLeft: 28 }}>
-              Best for checking phone numbers, sender emails, or malicious URLs.
-            </div>
-          </button>
-
-          {/* Analyze Threat */}
-          <button
-            onClick={openAnalyzeThreat}
-            style={{
-              background: T.cardBg,
-              border: `1.5px solid ${T.cardBorder}`,
-              borderRadius: 14,
-              padding: '18px 22px',
-              cursor: 'pointer',
-              textAlign: 'left',
-              color: T.text,
-              transition: 'all 0.2s',
-            }}
-            onMouseEnter={e => { e.currentTarget.style.borderColor = accentRed; }}
-            onMouseLeave={e => { e.currentTarget.style.borderColor = T.cardBorder; }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-              <span style={{ fontSize: 18 }}>🔬</span>
-              <span style={{ fontFamily: 'monospace', fontSize: 12, fontWeight: 700, letterSpacing: 2, color: accentRed }}>
-                ANALYZE THREAT
-              </span>
-            </div>
-            <div style={{ fontFamily: 'sans-serif', fontSize: 14, fontWeight: 700, color: T.text3, lineHeight: 1.5, paddingLeft: 28 }}>
-              Best for complex scams, full email chains, and deep forensic context.
-            </div>
-          </button>
+      <div className="hero-search-row">
+        <div
+          className="hero-search-box"
+          style={{
+            background: T.cardBg,
+            border: `1.5px solid ${focused ? accentBlue : T.cardBorder}`,
+            boxShadow: focused ? `0 0 0 3px ${accentBlue}33` : 'none',
+          }}
+        >
+          <label htmlFor="hero-search-input" className="hero-search-label">Phone number, email address, link or message to check</label>
+          <textarea
+            id="hero-search-input"
+            ref={inputRef}
+            className="hero-search-input"
+            value={input}
+            onChange={e => { setInput(e.target.value); scan.reset(); }}
+            onKeyDown={onKeyDown}
+            onPaste={onPaste}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            placeholder={placeholder}
+            rows={1}
+            disabled={loading}
+            aria-describedby="hero-search-detected"
+            style={{ color: T.text, opacity: loading ? 0.5 : 1 }}
+          />
+          <div id="hero-search-detected" className="hero-search-detected" style={{ color: T.text3 }}>
+            {route !== 'empty' && (
+              <>detected: <span aria-hidden="true" style={{ color: TYPE_COLORS[type] }}>●</span> {TYPE_LABELS[type]}</>
+            )}
+          </div>
         </div>
-      )}
 
-      {/* Omni-Box — shown when Quick Scan panel is active */}
-      {omniOpen && (
-        <div ref={omniRef} style={{
-          background: T.cardBg,
-          border: `1.5px solid ${focused ? accentBlue : T.cardBorder}`,
-          borderRadius: 14,
-          overflow: 'hidden',
-          transition: 'border-color 0.2s',
-        }}>
-          {/* Back button */}
-          <div style={{ padding: '10px 14px 0', display: 'flex', alignItems: 'center' }}>
-            <button onClick={closePanel} style={{
-              background: 'none', border: 'none', cursor: 'pointer',
-              color: T.text3, fontFamily: 'monospace', fontSize: 10, letterSpacing: 1,
-              padding: '4px 0', display: 'flex', alignItems: 'center', gap: 5,
-            }}>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="15 18 9 12 15 6"/>
-              </svg>
-              BACK
+        <div className="hero-search-actions">
+          <button
+            type="button"
+            className="hero-search-primary"
+            onClick={runPrimary}
+            disabled={primaryDisabled}
+            style={{ background: primaryBackground, color: primaryDisabled ? T.text3 : '#fff' }}
+          >
+            {loading ? 'SCANNING...' : suggestAnalyze ? 'ANALYZE FULL MESSAGE →' : 'QUICK SCAN'}
+          </button>
+          {route === 'suggest-analyze' && (
+            <button type="button" className="hero-search-text-btn" onClick={runScan} disabled={loading} style={{ color: T.text3 }}>
+              Quick scan anyway
             </button>
-          </div>
+          )}
+          {result && (
+            <button type="button" className="hero-search-text-btn" onClick={reset} style={{ color: T.text3, border: `1px solid ${T.cardBorder}` }}>
+              CLEAR
+            </button>
+          )}
+        </div>
+      </div>
 
-          {/* Input area */}
-          <div style={{ display: 'flex', alignItems: 'flex-end' }}>
-            <textarea
-              ref={inputRef}
-              value={input}
-            maxLength={2000}
-              onChange={e => { setInput(e.target.value); scan.reset(); }}
-              onKeyDown={onKeyDown}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
-              placeholder="Enter a phone number, email, or paste a link..."
-              rows={2}
-              disabled={loading}
-              style={{
-                flex: 1,
-                background: 'transparent',
-                border: 'none',
-                outline: 'none',
-                padding: '12px 18px',
-                color: T.text,
-                fontSize: 14,
-                fontFamily: 'sans-serif',
-                lineHeight: 1.6,
-                resize: 'none',
-                opacity: loading ? 0.5 : 1,
-              }}
-            />
-            <div style={{ padding: '12px 12px', flexShrink: 0, display: 'flex', gap: 6 }}>
-              {result && (
-                <button onClick={reset} style={{
-                  background: 'none', border: `1px solid ${T.cardBorder}`, borderRadius: 8,
-                  padding: '8px 12px', color: T.text3, fontFamily: 'monospace', fontSize: 10,
-                  letterSpacing: 1, cursor: 'pointer',
-                }}>
-                  CLEAR
-                </button>
-              )}
-              <button
-                onClick={runScan}
-                disabled={loading || !input.trim()}
-                style={{
-                  background: loading || !input.trim()
-                    ? 'rgba(255,255,255,0.05)'
-                    : `linear-gradient(135deg, ${accentBlue}, #a78bfa)`,
-                  border: 'none', borderRadius: 8,
-                  padding: '8px 18px',
-                  color: loading || !input.trim() ? T.text3 : '#fff',
-                  fontFamily: 'monospace', fontSize: 11, fontWeight: 700, letterSpacing: 2,
-                  cursor: loading || !input.trim() ? 'not-allowed' : 'pointer',
-                  transition: 'all 0.2s', whiteSpace: 'nowrap',
-                }}
-              >
-                {loading ? 'SCANNING...' : 'QUICK SCAN'}
-              </button>
-            </div>
+      {/* Suggestion only — the user decides. */}
+      <div aria-live="polite">
+        {suggestAnalyze && (
+          <div className="hero-search-hint" style={{ background: `${accentIndigo}12`, border: `1px solid ${accentIndigo}40`, color: T.text2 }}>
+            <span aria-hidden="true">🔬 </span>
+            This looks like a full message. Analyze Threat checks the sender, links, wording and screenshots together.
+            {route === 'analyze-only' && (
+              <div className="hero-search-hint-limit" style={{ color: T.text3 }}>
+                Quick Scan handles up to {QUICK_SCAN_MAX_CHARS.toLocaleString('en-US')} characters.
+              </div>
+            )}
           </div>
+        )}
+      </div>
 
-          {/* Type hints */}
-          <div style={{ padding: '0 18px 12px', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {['URL / Link', 'Email Address', 'Phone Number', 'SMS / Message'].map(hint => (
-              <span key={hint} style={{
-                fontFamily: 'monospace', fontSize: 9, letterSpacing: 1, color: T.text3,
-                background: 'rgba(255,255,255,0.03)', border: `1px solid ${T.cardBorder}`,
-                borderRadius: 5, padding: '2px 8px',
-              }}>{hint}</span>
-            ))}
-          </div>
+      <div className="hero-search-chips">
+        <span className="hero-search-try" style={{ color: T.text4 }}>TRY:</span>
+        {EXAMPLES.map(ex => (
+          <button
+            key={ex.label}
+            type="button"
+            className="hero-search-chip"
+            onClick={() => pickExample(ex.placeholder)}
+            style={{ color: T.text3, background: T.innerBg, border: `1px solid ${T.cardBorder}` }}
+          >
+            {ex.label}
+          </button>
+        ))}
+      </div>
 
+      <button
+        type="button"
+        className="hero-search-cta"
+        onClick={() => openAnalyze()}
+        style={{ background: T.cardBg, border: `1px solid ${T.cardBorder}`, color: T.text }}
+        onMouseEnter={e => { e.currentTarget.style.borderColor = accentIndigo; }}
+        onMouseLeave={e => { e.currentTarget.style.borderColor = T.cardBorder; }}
+      >
+        <span className="hero-search-cta-icon" aria-hidden="true">🔬</span>
+        <span className="hero-search-cta-text">
+          <span className="hero-search-cta-title" style={{ color: accentIndigo }}>GOT A CONFUSING EMAIL, TEXT, OR DM?</span>
+          <span className="hero-search-cta-sub" style={{ color: T.text3 }}>Paste the whole thing for a full analysis</span>
+        </span>
+        <span className="hero-search-cta-arrow" aria-hidden="true" style={{ color: accentIndigo }}>→</span>
+      </button>
+
+      {(loading || error || result) && (
+        <div className="hero-search-result" style={{ background: T.cardBg, border: `1.5px solid ${T.cardBorder}` }}>
           {/* Loading */}
           {loading && (
-            <div style={{ padding: '16px 18px', borderTop: `1px solid ${T.cardBorder}`, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ padding: '16px 18px', display: 'flex', alignItems: 'center', gap: 10 }}>
               {[0,1,2].map(d => (
                 <div key={d} style={{
                   width: 7, height: 7, borderRadius: '50%', background: accentBlue,
@@ -376,14 +375,14 @@ export default function ActionRow({ T, onAnalyzeThreat, analyzerOpen }) {
 
           {/* Error */}
           {error && (
-            <div style={{ padding: '14px 18px', borderTop: `1px solid ${T.cardBorder}`, background: 'rgba(244,63,94,0.05)' }}>
+            <div style={{ padding: '14px 18px', background: 'rgba(244,63,94,0.05)' }}>
               <span style={{ fontFamily: 'monospace', fontSize: 11, color: accentRed }}>ERROR: {error}</span>
             </div>
           )}
 
           {/* Result */}
           {result && !loading && (
-            <div style={{ borderTop: `1px solid ${T.cardBorder}`, padding: '18px' }}>
+            <div style={{ padding: '18px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginBottom: 14 }}>
                 <div style={{
                   width: 64, height: 64, borderRadius: '50%',
@@ -537,8 +536,7 @@ export default function ActionRow({ T, onAnalyzeThreat, analyzerOpen }) {
           )}
         </div>
       )}
-
-    </div>
+    </section>
   );
 }
 

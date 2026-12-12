@@ -228,24 +228,28 @@ function AccuracyFeedback({ caseId = null, trainingId = null, T = {} }) {
 }
 
 // ── Shared scanner content — used both inline and inside the modal ────────────
-export function ScannerPanel({ onClose, onNewResult, onDeepIntel, submissionCounts = {}, theme = "dark", T = {} }) {
+// initialText / initialSource / initialDeliveryChannel / initialImage come from the
+// home-page search box hand-off (src/components/HeroSearch.jsx). They are only
+// initial values: nothing here resets them on mount, and the user can edit them.
+// initialText also triggers one extraction on mount, as a paste would.
+export function ScannerPanel({ onClose, onNewResult, onDeepIntel, submissionCounts = {}, theme = "dark", T = {}, initialText = "", initialSource = "", initialDeliveryChannel = "other", initialImage = null, focusOnMount = false }) {
   // Scanner lifecycle: compose → analyzing → result | error. 'error' returns to compose.
   const [step, setStep] = useState('compose');
   const [isDesktop, setIsDesktop] = useState(() => window.innerWidth >= 768);
   const [activeModal, setActiveModal] = useState('none');
   const [category, setCategory] = useState("other");
   const [visibility, setVisibility] = useState("private");
-  const [text, setText] = useState("");
-  const [source, setSource] = useState("");
-  const [image, setImage] = useState(null);
-  const [imagePreview, setImagePreview] = useState(null);
+  const [text, setText] = useState(initialText || "");
+  const [source, setSource] = useState(initialSource || "");
+  const [image, setImage] = useState(initialImage || null);
+  const [imagePreview, setImagePreview] = useState(initialImage || null);
   const [result, setResult] = useState(null);
   const [duplicate, setDuplicate] = useState(null);
   const [errorState, setErrorState] = useState(null);
   const [trainAI, setTrainAI] = useState(false);
   const [showTrainInfo, setShowTrainInfo] = useState(false);
   const [showAllFlags, setShowAllFlags] = useState(false);
-  const [deliveryChannel, setDeliveryChannel] = useState("other");
+  const [deliveryChannel, setDeliveryChannel] = useState(initialDeliveryChannel || "other");
   const [caseId, setCaseId] = useState(null);
   const [trainingId, setTrainingId] = useState(null);
   const [ipqsData, setIpqsData] = useState(null);
@@ -253,9 +257,18 @@ export function ScannerPanel({ onClose, onNewResult, onDeepIntel, submissionCoun
   const [extracting, setExtracting] = useState(false);
   const sourceDebounceRef = useRef(null);
   const fileRef = useRef();
+  const textRef = useRef(null);
   // CHANGE: double-submit prevention — hard lock at function level
   const isSubmitting = useRef(false);
   const cat = getCat(category);
+
+  // After a hand-off from the home page: focus the message, caret at the end.
+  useEffect(() => {
+    const el = textRef.current;
+    if (!focusOnMount || !el) return;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [focusOnMount]);
 
   useEffect(() => {
     const handler = () => setIsDesktop(window.innerWidth >= 768);
@@ -305,6 +318,18 @@ export function ScannerPanel({ onClose, onNewResult, onDeepIntel, submissionCoun
       setExtracting(false);
     }
   };
+
+  // A hand-off from the home page fires no paste event, so run the same
+  // extraction a direct paste would (sender + IPQS), once, on mount. Later
+  // edits follow the normal paste behaviour. The ref keeps StrictMode's
+  // double mount in development from calling it twice.
+  const handoffExtracted = useRef(false);
+  useEffect(() => {
+    if (handoffExtracted.current || !initialText) return;
+    handoffExtracted.current = true;
+    runExtraction(initialText);
+    // Mount only: initialText is an initial value, not something to react to.
+  }, []);
 
   const handleSourceChange = (val) => {
     setSource(val);
@@ -495,7 +520,7 @@ export function ScannerPanel({ onClose, onNewResult, onDeepIntel, submissionCoun
             <div style={{ display: "flex", flexDirection: isDesktop ? "row" : "column", gap: isDesktop ? 16 : 12, marginBottom: 0 }}>
               {/* Text input */}
               <div style={{ flex: 1, minWidth: 0 }}>
-                <textarea value={text} onChange={e => setText(e.target.value)}
+                <textarea ref={textRef} value={text} onChange={e => setText(e.target.value)}
                   onPaste={e => { const pasted = e.clipboardData?.getData('text') || ''; if (pasted.trim().length >= 20) runExtraction(pasted); }}
                   placeholder="Paste the full suspicious message here. Include sender address, subject line, and all body text for best results."
                   style={{ width: "100%", minHeight: 144, background: T.inputBg, border: `1.5px solid ${T.inputBorder}`, borderRadius: 10, color: T.text, padding: 16, fontSize: 13, fontFamily: "Georgia, serif", resize: "vertical", outline: "none", boxSizing: "border-box", lineHeight: 1.7 }}

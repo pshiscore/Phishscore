@@ -7,26 +7,29 @@ const LIMITS = require('./_utils/limits').quickScan;
 const LOW_TRUST = require('./_utils/limits').lowTrust;
 const recaptcha = require('./_utils/recaptcha');
 const { dbError } = require('./_utils/safeLog');
-// Shared with the Quick Scan UI (src/components/ActionRow.jsx) so the model's
+// Shared with the Quick Scan UI (src/components/HeroSearch.jsx) so the model's
 // scale and the user-facing label cannot drift apart. Lives under src/ because
 // CRA cannot import from outside src/; Node resolves it fine from here.
 const { describeScoreBands } = require('../src/score-bands');
+// Shared with the home-page search box so both agree on what an input is.
+const { detectInputType, QUICK_SCAN_MAX_CHARS } = require('../src/utils/inputClassifier');
 
 const SUPABASE_URL = process.env.REACT_APP_SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY;
 const ANTHROPIC_KEY = process.env.ANTHROPIC_API_KEY;
 
 // Phone numbers, emails, links or a short message; longer text belongs in Analyze Threat.
-const MAX_INPUT_CHARS = 2000;
+const MAX_INPUT_CHARS = QUICK_SCAN_MAX_CHARS;
 
 // ── Input type detection ──────────────────────────────────────────────────────
+// detectInputType lives in src/utils/inputClassifier.js.
 
-function detectInputType(input) {
-  const trimmed = input.trim();
-  if (trimmed.includes('@') && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return 'email';
-  if (/^https?:\/\//i.test(trimmed)) return 'url';
-  if (/^[\+\d][\d\s\-().]{6,}[\d]$/.test(trimmed.replace(/\s+/g, ' '))) return 'phone';
-  return 'text';
+// lib/ipqs.js only recognises a URL with a scheme or a www. prefix, so a bare
+// domain (amaz0n-help.com) used to get no URL lookup at all. Give it a scheme
+// for the lookup only; the stored and scored input is unchanged.
+function ipqsLookupInput(rawInput, inputType) {
+  if (inputType === 'url' && !/^https?:\/\//i.test(rawInput) && !/^www\./i.test(rawInput)) return `https://${rawInput}`;
+  return rawInput;
 }
 
 // ── Claude Haiku quick scoring ────────────────────────────────────────────────
@@ -254,7 +257,7 @@ module.exports = async function handler(req, res) {
   // OSINT check — run for all types; smart router extracts entity from free text too
   let ipqsData = null;
   try {
-    ipqsData = await analyzeContactData(rawInput);
+    ipqsData = await analyzeContactData(ipqsLookupInput(rawInput, inputType));
     if (ipqsData?.type === 'unknown') ipqsData = null; // no entity found, skip
   } catch (err) {
     console.warn('IPQS quick-scan failed (non-fatal):', err.message);

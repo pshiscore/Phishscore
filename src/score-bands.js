@@ -2,7 +2,7 @@
 //
 // These bands are consumed in two places that MUST agree:
 //   1. the Quick Scan prompt (api/quick-scan.js) — tells the model what a score means
-//   2. the Quick Scan result UI (src/components/ActionRow.jsx) — tells the user
+//   2. the Quick Scan result UI (src/components/HeroSearch.jsx) — tells the user
 // They previously disagreed by a whole band: the prompt called 21-50 "suspicious"
 // while the UI rendered the same score as "LOW RISK", so a scan could be described
 // as suspicious by the model and low-risk by the interface at the same time.

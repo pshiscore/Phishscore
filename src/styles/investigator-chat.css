@@ -2,7 +2,7 @@
    style-src 'self' with no 'unsafe-inline'. Rules are unchanged. */
 
 /* Investigator chat widget (parked). investigatorPulse is also used by the
-   Quick Scan in-progress indicator in ActionRow. */
+   Quick Scan in-progress indicator in HeroSearch. */
 
 @keyframes investigatorPulse {
   0%, 100% { opacity: 0.3; transform: scale(0.8); }
