@@ -354,6 +354,7 @@ export default function HeroSearch({ T, onAnalyze, hidden = false }) {
           <span className="hero-search-cta-title" style={{ color: accentIndigo }}>GOT A CONFUSING EMAIL, TEXT, OR DM?</span>
           <span className="hero-search-cta-sub" style={{ color: T.text3 }}>Paste the whole thing for a full analysis</span>
         </span>
+        <span className="hero-search-cta-name" style={{ color: accentIndigo }}>ANALYZE THREAT</span>
         <span className="hero-search-cta-arrow" aria-hidden="true" style={{ color: accentIndigo }}>→</span>
       </button>
 

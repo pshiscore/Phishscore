@@ -50,3 +50,7 @@
   .modal-inner { padding: 20px 16px !important; }
   .modal-inner .step-indicators { gap: 4px !important; }
 }
+
+/* Compact stats strip above the home-page search box: same width as the box
+   (.hero-search in hero-search.css is also 860px). */
+.stats-strip { max-width: 860px; margin: 0 auto 22px; }
