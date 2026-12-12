@@ -29,7 +29,7 @@ any ──reset()──▶ idle            (also discards an in-flight result)
 ```
 
 Invariant: exactly one state holds; `running`/`idle` carry no data or error.
-Used by: `ActionRow` (Quick Scan), `NewsPanel` (article feed, fetched on
+Used by: `HeroSearch` (Quick Scan), `NewsPanel` (article feed, fetched on
 mount), `NewsPanel › SubscribeModal`, `APITestDashboard › RadarRefreshPanel`,
 `APITestDashboard › NewsRefreshPanel`.
 

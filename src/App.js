@@ -16,7 +16,7 @@ import DeepIntelModal, { DeepIntelContent } from "./components/DeepIntelModal";
 import ReportStatusModal from "./components/ReportStatusModal";
 import PageWrapper from "./components/PageWrapper";
 import InvestigatorChat, { INVESTIGATOR_CHAT_ENABLED } from "./components/InvestigatorChat";
-import ActionRow from "./components/ActionRow";
+import HeroSearch from "./components/HeroSearch";
 
 const TrustBadge = ({ isMobile }) => {
   const [expanded, setExpanded] = useState(false);
@@ -162,6 +162,9 @@ const [deepIntelPrefill, setDeepIntelPrefill] = useState({});
   const [showMoreFeed, setShowMoreFeed] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isDeepIntelOpen, setIsDeepIntelOpen] = useState(false);
+  // Text (and maybe a screenshot) handed over from the home-page search box to
+  // Analyze Threat. `id` remounts the panel so each hand-off starts fresh.
+  const [analyzePrefill, setAnalyzePrefill] = useState(null);
   const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
   useEffect(() => {
     const onResize = () => setIsMobile(window.innerWidth < 768);
@@ -214,10 +217,28 @@ const [deepIntelPrefill, setDeepIntelPrefill] = useState({});
   }, []);
 
   useEffect(() => {
-    if (activeView !== 'dashboard' && window.innerWidth < 768 && contentRef.current) {
+    if (activeView !== 'dashboard' && contentRef.current && (window.innerWidth < 768 || activeView === 'scanner')) {
       contentRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }, [activeView]);
+
+  // Drop the hand-off once Analyze Threat is closed: the panel's own close,
+  // the modal's ×, a nav button or the browser back button.
+  useEffect(() => {
+    if (activeView !== 'scanner' && !isScannerOpen) setAnalyzePrefill(null);
+  }, [activeView, isScannerOpen]);
+
+  const openAnalyze = (prefill = {}) => {
+    setAnalyzePrefill({ ...prefill, id: Date.now() });
+    if (isMobile) setIsScannerOpen(true);
+    else switchView('scanner');
+  };
+  const prefillProps = {
+    initialText: analyzePrefill?.text || "",
+    initialSource: analyzePrefill?.source || "",
+    initialDeliveryChannel: analyzePrefill?.deliveryChannel || "other",
+    initialImage: analyzePrefill?.image || null,
+  };
 
   useEffect(() => { loadSubmissions(); }, []);
 
@@ -386,6 +407,10 @@ const [deepIntelPrefill, setDeepIntelPrefill] = useState({});
 
         <main className="site-main" style={{ padding: "28px", maxWidth: 1300, margin: "0 auto", overflowX: "hidden", boxSizing: "border-box" }}>
 
+          {/* HERO SEARCH — home page only. Hidden (not unmounted) elsewhere, so a
+              Quick Scan result survives a visit to another page. */}
+          <HeroSearch T={T} onAnalyze={openAnalyze} hidden={activeView !== 'dashboard'} />
+
           {/* FRESHNESS */}
           {submissions[0]?.created_at && (
             <p style={{ margin: "0 0 14px", fontSize: 9, color: T.text4, fontFamily: "monospace", letterSpacing: 2 }}>
@@ -414,16 +439,8 @@ const [deepIntelPrefill, setDeepIntelPrefill] = useState({});
             ))}
           </ul>
 
-          {/* ACTION ROW + OMNI-BOX */}
-          <ActionRow
-            T={T}
-            analyzerOpen={isScannerOpen || activeView === 'scanner'}
-            onAnalyzeThreat={() => isMobile ? setIsScannerOpen(true) : switchView(activeView === 'scanner' ? 'dashboard' : 'scanner')}
-          />
-
-          {/* RADAR INLINE DASHBOARD */}
           {/* INLINE VIEW — driven by activeView */}
-          <div ref={contentRef}>
+          <div ref={contentRef} style={{ scrollMarginTop: 96 }}>
 
             {/* DASHBOARD view */}
             {activeView === 'dashboard' && (
@@ -527,7 +544,7 @@ const [deepIntelPrefill, setDeepIntelPrefill] = useState({});
             {/* SCANNER view */}
             {activeView === 'scanner' && (
               <PageWrapper>
-                <ScannerPanel onClose={() => switchView('dashboard')} onNewResult={handleNewResult} onDeepIntel={(prefill) => { switchView('dashboard'); setDeepIntelPrefill(prefill || {}); setShowInvestigation(true); }} submissionCounts={Object.fromEntries(SCAM_CATEGORIES.map(c => [c.id, submissions.filter(s => s.category === c.id).length]))} theme={theme} T={T} />
+                <ScannerPanel key={analyzePrefill?.id ?? 'blank'} {...prefillProps} focusOnMount onClose={() => switchView('dashboard')} onNewResult={handleNewResult} onDeepIntel={(prefill) => { switchView('dashboard'); setDeepIntelPrefill(prefill || {}); setShowInvestigation(true); }} submissionCounts={Object.fromEntries(SCAM_CATEGORIES.map(c => [c.id, submissions.filter(s => s.category === c.id).length]))} theme={theme} T={T} />
               </PageWrapper>
             )}
 
@@ -559,7 +576,7 @@ const [deepIntelPrefill, setDeepIntelPrefill] = useState({});
         <div style={{ position: "fixed", inset: 0, zIndex: 50, background: "rgba(0,0,0,0.8)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
           <div style={{ position: "relative", width: "100%", maxWidth: 600, maxHeight: "90vh", overflowY: "auto", background: T.cardBg, borderRadius: 16, padding: 24 }}>
             <button onClick={() => setIsScannerOpen(false)} style={{ position: "absolute", top: 14, right: 14, background: "none", border: "none", color: T.text3, cursor: "pointer", fontSize: 20, lineHeight: 1, zIndex: 1 }}>×</button>
-            <ScannerPanel onClose={() => setIsScannerOpen(false)} onNewResult={handleNewResult} onDeepIntel={(prefill) => { setIsScannerOpen(false); setDeepIntelPrefill(prefill || {}); setShowInvestigation(true); }} submissionCounts={Object.fromEntries(SCAM_CATEGORIES.map(c => [c.id, submissions.filter(s => s.category === c.id).length]))} theme={theme} T={T} />
+            <ScannerPanel key={analyzePrefill?.id ?? 'blank'} {...prefillProps} onClose={() => setIsScannerOpen(false)} onNewResult={handleNewResult} onDeepIntel={(prefill) => { setIsScannerOpen(false); setDeepIntelPrefill(prefill || {}); setShowInvestigation(true); }} submissionCounts={Object.fromEntries(SCAM_CATEGORIES.map(c => [c.id, submissions.filter(s => s.category === c.id).length]))} theme={theme} T={T} />
           </div>
         </div>
       )}

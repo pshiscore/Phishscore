@@ -43,7 +43,7 @@ test('moved stylesheets are imported and fully static', () => {
   const imports = {
     'src/App.js': './styles/app.css',
     'src/components/BetaDashboard.jsx': '../styles/beta.css',
-    'src/components/ActionRow.jsx': '../styles/action-row.css',
+    'src/components/HeroSearch.jsx': '../styles/hero-search.css',
     'src/components/CategoryBreakdown.jsx': '../styles/category-breakdown.css',
     'src/components/RadarModal.jsx': '../styles/radar.css',
     'src/components/InvestigatorChat.jsx': '../styles/investigator-chat.css',
